@@ -21,6 +21,7 @@ const SHELL = [
   "js/trade.js",
   "js/indicators.js",
   "js/orders.js",
+  "js/half.js",
   "js/position.js",
   "js/account.js",
   "js/pine/parse.js",

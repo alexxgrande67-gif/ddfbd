@@ -2,11 +2,13 @@
 // отменить ордер можно только через окно подтверждения.
 
 import { h, fill, decimalsOf } from "./dom.js";
-import { loadAccount, closePosition, cancelOrder, setStops, errorText, isUncertain } from "./orders.js";
+import { loadAccount, closePosition, closeLimit, cancelOrder, setStops, errorText, isUncertain } from "./orders.js";
+import { planHalf } from "./half.js";
 
 const REFRESH_MS = 5000;
 const $ = (id) => document.getElementById(id);
 const finite = Number.isFinite;
+const NOTICE_MS = 10000;
 
 /** Дата и время открытия в часовом поясе телефона. */
 const when = (ms) => (finite(ms) && ms > 0
@@ -80,7 +82,7 @@ export function confirmRun({ title, rows, note = "", okText, danger = false, run
 }
 
 export function createAccount({ root, getById, getCreds, requestKey, onChange, onOpen }) {
-  const st = { data: null, error: null, loading: false, timer: null, shown: false, token: 0 };
+  const st = { data: null, error: null, notice: "", noticeTimer: null, loading: false, timer: null, shown: false, token: 0 };
 
   const decimals = (symbol) => {
     const inst = getById(`${symbol}.P`);
@@ -106,6 +108,7 @@ export function createAccount({ root, getById, getCreds, requestKey, onChange, o
       h("span", { class: "hint", text: st.loading && !d ? "Загружаю…" : d ? `Обновлено ${new Date(d.at).toLocaleTimeString("ru-RU")}` : "" }),
       h("button", { class: "btn", type: "button", text: "Обновить", onclick: () => refresh() })));
     if (st.error) parts.push(h("p", { class: "msg", text: st.error }));
+    if (st.notice) parts.push(h("p", { class: "msg", text: st.notice }));
     if (d) {
       const w = d.wallet;
       parts.push(h("div", { class: "block" },
@@ -146,6 +149,7 @@ export function createAccount({ root, getById, getCreds, requestKey, onChange, o
       kv("Тейк-профит", price(p.symbol, p.tp)),
       h("div", { class: "pos-actions" },
         h("button", { class: "btn", type: "button", text: "SL/TP", onclick: () => editStops(p) }),
+        h("button", { class: "btn", type: "button", text: "1:1 50%", onclick: () => halfIt(p) }),
         h("button", { class: "btn danger", type: "button", text: "Закрыть", onclick: () => closeIt(p) })));
   }
 
@@ -186,6 +190,39 @@ export function createAccount({ root, getById, getCreds, requestKey, onChange, o
       okText: "Закрыть позицию",
       danger: true,
       run: () => closePosition(getCreds(), p),
+    });
+  }
+
+  function notify(text) {
+    st.notice = text;
+    clearTimeout(st.noticeTimer);
+    st.noticeTimer = text ? setTimeout(() => { st.notice = ""; if (st.shown) render(); }, NOTICE_MS) : null;
+    if (st.shown) render();
+  }
+
+  /** Лимитный ордер на закрытие половины позиции по цене, зеркальной стоп-лоссу (1:1 по цене). */
+  function halfIt(p) {
+    notify("");
+    const inst = getById(`${p.symbol}.P`);
+    const rules = inst ? { tick: Number(inst.tick) || 0.01, qtyStep: Number(inst.qtyStep) || 0.001, minQty: Number(inst.minQty) || 0.001 } : null;
+    const plan = planHalf(p, rules, st.data ? st.data.orders : []);
+    if (!plan.ok) { notify(`${p.symbol}.P: ${plan.error}`); return Promise.resolve(); }
+    const long = p.side === "long";
+    return act({
+      title: "Закрыть половину по 1:1?",
+      rows: [
+        ["Монета", `${p.symbol}.P`],
+        ["Позиция", `${long ? "Лонг" : "Шорт"}, размер ${p.sizeText}`],
+        ["Ордер", `Лимитный, ${long ? "продажа" : "покупка"}, только закрытие`],
+        ["Количество (50%)", plan.qtyText],
+        ["Цена", `${plan.priceText} (стоп ${price(p.symbol, p.sl)}, вход ${price(p.symbol, p.entry)})`],
+        ["Прибыль на закрытой части", `≈ ${money(plan.profit, true)} USDT`],
+        ["Риск по стопу на всю позицию", `${money(-plan.risk)} USDT`],
+        ["Останется в позиции", plan.remainingText],
+      ],
+      note: plan.immediate ? "Цена уже достигнута: ордер исполнится сразу." : "",
+      okText: "Разместить ордер",
+      run: () => closeLimit(getCreds(), p, { qty: plan.qtyText, price: plan.priceText }),
     });
   }
 

@@ -262,6 +262,22 @@ export function closePosition(creds, position) {
   }, creds);
 }
 
+/** Лимитный ордер «только уменьшить» на часть позиции (кнопка «1:1 50%»). */
+export function closeLimit(creds, position, { qty, price }) {
+  return signedPost("/v5/order/create", {
+    category: CATEGORY,
+    symbol: position.symbol,
+    side: position.side === "long" ? "Sell" : "Buy",
+    orderType: "Limit",
+    qty,
+    price,
+    reduceOnly: true,
+    timeInForce: "GTC",
+    positionIdx: position.positionIdx,
+    orderLinkId: newLinkId(),
+  }, creds);
+}
+
 /** Меняет SL/TP позиции. Пустое значение или 0 убирает уровень. */
 export async function setStops(creds, position, { sl, tp }) {
   try {
