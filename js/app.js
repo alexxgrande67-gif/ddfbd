@@ -1,4 +1,4 @@
-// Trading Master для iPhone: графики Bybit, индикаторы, торговля и счёт, ключи с паролем.
+// Trading Master для iPhone: графики Bybit, индикаторы, торговля, реальный и демо-счёт.
 
 import { store } from "./store.js";
 import * as vault from "./vault.js";
@@ -6,7 +6,8 @@ import * as bybit from "./bybit.js";
 import { ChartView } from "./chart.js";
 import { Indicators } from "./indicators.js";
 import { createAccount } from "./account.js";
-import { loadPositions } from "./orders.js";
+import { loadPositions, loadAccount } from "./orders.js";
+import { positionModel } from "./position.js";
 import { h, fill, formatPrice } from "./dom.js";
 import { search, kindLabel } from "./search.js";
 import * as theme from "./theme.js";
@@ -39,7 +40,8 @@ const state = {
     INTERVALS.find((i) => i.code === DEFAULT_INTERVAL),
   view: "home",
   navigated: false,
-  keyInfo: null, // результат последней проверки прав ключа
+  keyInfo: { real: null, demo: null }, // результат последней проверки ключа
+  keyKind: "real", // для какого счёта открыто окно ключа
   chart: null,
   trade: null,
 };
@@ -88,22 +90,26 @@ function showView(name) {
 /** Во вкладке «Торговля» показана форма ордера или «Мой счёт»; ненужная часть не обновляется. */
 function applyTradeSub() {
   const here = state.view === "trade";
-  const sub = state.sub === "account" ? "account" : "order";
+  const sub = state.sub === "account" || state.sub === "demo" ? state.sub : "order";
   for (const button of document.querySelectorAll("#trade-tabs button")) {
     button.setAttribute("aria-pressed", String(button.dataset.sub === sub));
   }
   $("trade-body").hidden = sub !== "order";
   $("account-body").hidden = sub !== "account";
+  $("demo-body").hidden = sub !== "demo";
   if (here && sub === "order") state.trade.show();
   else state.trade.hide();
   if (here && sub === "account") state.account.show();
   else state.account.hide();
+  if (here && sub === "demo") state.demo.show();
+  else state.demo.hide();
 }
 
-/** Ключ нужен для счёта и ордеров: открывает ввод пароля или добавление ключа. */
-function requestKey() {
-  if (vault.hasSaved() && !vault.isUnlocked()) openUnlock();
-  else openKeyDialog();
+const accountOf = (kind) => (kind === "demo" ? state.demo : state.account);
+
+/** Ключ нужен для счёта и ордеров: открывает добавление ключа нужного счёта. */
+function requestKey(kind = "real") {
+  openKeyDialog(kind);
 }
 
 /** Кнопки B / S на графике: открыть форму ордера для этой монеты и стороны. */
@@ -319,14 +325,6 @@ function toggleFs() {
 
 // MARK: Позиция на графике
 
-const positionModel = (p) => {
-  const ms = Number.isFinite(p.opened) && p.opened > 0 ? p.opened : p.created;
-  return {
-    side: p.side, entry: p.entry, sl: p.sl, tp: p.tp, size: p.size, sizeText: p.sizeText,
-    created: Number.isFinite(ms) ? Math.floor(ms / 1000) : 0, pnl: p.pnl,
-  };
-};
-
 function stopPosWatch() {
   if (state.posWatch) clearInterval(state.posWatch.timer);
   state.posWatch = null;
@@ -334,24 +332,25 @@ function stopPosWatch() {
 }
 
 /** Открывает график монеты позиции (15 минут) и рисует позицию по её SL и TP; обновляется сама. */
-function openPosition(p) {
+function openPosition(p, kind = "real") {
   const inst = state.byId.get(`${p.symbol}.P`);
   if (!inst) return;
   stopPosWatch();
   state.interval = INTERVALS.find((i) => i.code === "15") || state.interval;
   store.set("interval", state.interval.code);
-  const watch = { symbol: p.symbol, idx: p.positionIdx, timer: null };
+  const watch = { symbol: p.symbol, idx: p.positionIdx, timer: null, kind };
+  const demo = kind === "demo";
   state.posWatch = watch;
   openChart(inst.id);
-  ensureChart().setPosition(positionModel(p), { focus: true });
+  ensureChart().setPosition(positionModel(p, demo), { focus: true });
   watch.timer = setInterval(async () => {
-    const creds = vault.credentials();
+    const creds = vault.credentials(kind);
     if (state.posWatch !== watch || !creds || document.hidden || state.view !== "chart") return;
     try {
       const list = await loadPositions(creds);
       if (state.posWatch !== watch) return;
       const found = list.find((x) => x.symbol === watch.symbol && x.positionIdx === watch.idx);
-      if (found) state.chart.setPosition(positionModel(found));
+      if (found) state.chart.setPosition(positionModel(found, demo));
       else stopPosWatch();
     } catch {
       /* временная ошибка связи: рисунок остаётся прежним */
@@ -386,49 +385,50 @@ const accessText = (info) => {
   return "чтение и торговля";
 };
 
-function keyStatus() {
-  if (vault.isUnlocked()) return vault.hasSaved() ? "разблокирован (сохранён зашифрованным)" : "в памяти, на диск не записан";
-  if (vault.hasSaved()) return "сохранён, зашифрован паролем";
+function keyStatus(kind) {
+  if (vault.hasKey(kind)) return "сохранён на этом телефоне";
+  if (kind === "real" && vault.hasLegacy()) return "прежний ключ был зашифрован паролем и больше не используется: введите ключ заново";
   return "не добавлен";
 }
 
-function keyCard() {
+function keyCard(kind) {
+  const demo = kind === "demo";
   const buttons = [];
-  if (!vault.hasSaved() && !vault.isUnlocked()) {
-    buttons.push(h("button", { class: "btn primary", type: "button", text: "Добавить ключ", onclick: openKeyDialog }));
+  if (!vault.hasKey(kind)) {
+    buttons.push(h("button", { class: "btn primary", type: "button", text: "Добавить ключ", onclick: () => openKeyDialog(kind) }));
   } else {
-    if (!vault.isUnlocked()) {
-      buttons.push(h("button", { class: "btn primary", type: "button", text: "Разблокировать", onclick: openUnlock }));
+    buttons.push(h("button", { class: "btn", type: "button", text: demo ? "Проверить подключение" : "Проверить права", onclick: () => checkKey(kind) }));
+    buttons.push(h("button", { class: "btn", type: "button", text: "Заменить ключ", onclick: () => openKeyDialog(kind) }));
+    buttons.push(h("button", { class: "btn danger", type: "button", text: "Удалить ключ", onclick: () => removeKey(kind) }));
+  }
+
+  const rows = [h("div", { class: "kv" }, h("span", { text: "Состояние" }), h("span", { text: keyStatus(kind) }))];
+  const info = state.keyInfo[kind];
+  if (info && vault.hasKey(kind)) {
+    if (demo) {
+      rows.push(h("div", { class: "kv" }, h("span", { text: "Подключение" }), h("span", { class: "ok", text: "работает" })));
     } else {
-      buttons.push(h("button", { class: "btn", type: "button", text: "Проверить права", onclick: checkKey }));
-      if (vault.hasSaved()) {
-        buttons.push(h("button", { class: "btn", type: "button", text: "Заблокировать",
-          onclick: () => { vault.lock(); state.keyInfo = null; state.account.reset(); renderSettings(); } }));
+      rows.push(h("div", { class: "kv" }, h("span", { text: "Доступ" }), h("span", { text: accessText(info) })));
+      rows.push(h("div", { class: "kv" }, h("span", { text: "Вывод средств" }),
+        h("span", { class: info.canWithdraw ? "bad" : "ok", text: info.canWithdraw ? "РАЗРЕШЁН" : "запрещён" })));
+      rows.push(h("div", { class: "kv" }, h("span", { text: "Привязка к IP" }),
+        h("span", { class: info.ips.length ? "ok" : "warn", text: info.ips.length ? info.ips.join(", ") : "нет" })));
+      if (info.expiresAt) {
+        rows.push(h("div", { class: "kv" }, h("span", { text: "Действует до" }), h("span", { text: info.expiresAt })));
+      }
+      if (info.canWithdraw) {
+        rows.push(h("p", { class: "bad", text: "У ключа есть право вывода средств. Создайте на Bybit новый ключ без него и удалите этот." }));
       }
     }
-    buttons.push(h("button", { class: "btn danger", type: "button", text: "Удалить ключ", onclick: removeKey }));
   }
-
-  const rows = [h("div", { class: "kv" }, h("span", { text: "Состояние" }), h("span", { text: keyStatus() }))];
-  const info = state.keyInfo;
-  if (info && vault.isUnlocked()) {
-    rows.push(h("div", { class: "kv" }, h("span", { text: "Доступ" }), h("span", { text: accessText(info) })));
-    rows.push(h("div", { class: "kv" }, h("span", { text: "Вывод средств" }),
-      h("span", { class: info.canWithdraw ? "bad" : "ok", text: info.canWithdraw ? "РАЗРЕШЁН" : "запрещён" })));
-    rows.push(h("div", { class: "kv" }, h("span", { text: "Привязка к IP" }),
-      h("span", { class: info.ips.length ? "ok" : "warn", text: info.ips.length ? info.ips.join(", ") : "нет" })));
-    if (info.expiresAt) {
-      rows.push(h("div", { class: "kv" }, h("span", { text: "Действует до" }), h("span", { text: info.expiresAt })));
-    }
-    if (info.canWithdraw) {
-      rows.push(h("p", { class: "bad", text: "У ключа есть право вывода средств. Создайте на Bybit новый ключ без него и удалите этот." }));
-    }
-  }
-  if (state.keyMessage) rows.push(h("p", { class: state.keyMessage.kind, text: state.keyMessage.text }));
+  const message = state.keyMessage && state.keyMessage[kind];
+  if (message) rows.push(h("p", { class: message.kind, text: message.text }));
 
   return h("div", { class: "card" },
-    h("h3", { text: "Ключ Bybit" }),
-    h("p", { text: "Нужен для счёта и торговли (следующие этапы). Для графиков не требуется." }),
+    h("h3", { text: demo ? "Ключ демо-счёта Bybit" : "Ключ Bybit" }),
+    h("p", { text: demo
+      ? "Ключ из режима «Demo Trading» на Bybit. Торговля идёт на учебные деньги, рыночные данные те же."
+      : "Нужен для счёта и торговли, для графиков не требуется. Ключ хранится на телефоне без пароля, поэтому создавайте его без права вывода средств." }),
     ...rows,
     h("div", { class: "buttons" }, buttons));
 }
@@ -459,7 +459,8 @@ function renderSettings() {
     h("option", { value: name, text: name, selected: name === bybit.host() })));
 
   fill($("settings-body"),
-    keyCard(),
+    keyCard("real"),
+    keyCard("demo"),
     themeCard(),
     h("div", { class: "card" },
       h("h3", { text: "Сервер Bybit" }),
@@ -479,7 +480,7 @@ function renderSettings() {
         h("a", { href: "https://www.tradingview.com/", target: "_blank", rel: "noopener noreferrer",
           text: "TradingView Lightweight Charts™" }),
         " (Apache License 2.0). Данные: Bybit."),
-      h("p", { text: "Приложение работает прямо с телефона, своего сервера нет. Ключи шифруются в браузере и не передаются никому, кроме Bybit." })));
+      h("p", { text: "Приложение работает прямо с телефона, своего сервера нет. Ключи хранятся в браузере телефона и не передаются никому, кроме Bybit." })));
 }
 
 async function updateApp() {
@@ -499,7 +500,7 @@ async function updateApp() {
 
 async function wipeAll() {
   if (!confirm("Удалить ключ, избранное, недавние и настройки с этого телефона?")) return;
-  vault.forget();
+  vault.forgetAll();
   store.clearAll();
   try {
     const names = await caches.keys();
@@ -512,26 +513,26 @@ async function wipeAll() {
   location.reload();
 }
 
-function removeKey() {
-  if (!confirm("Удалить ключ Bybit с этого телефона? На Bybit он останется, его можно отозвать в настройках биржи.")) return;
-  vault.forget();
-  state.keyInfo = null;
-  state.keyMessage = null;
-  state.account.reset();
+function removeKey(kind) {
+  if (!confirm(`Удалить ключ ${kind === "demo" ? "демо-счёта " : ""}Bybit с этого телефона? На Bybit он останется, его можно отозвать в настройках биржи.`)) return;
+  vault.forget(kind);
+  state.keyInfo[kind] = null;
+  state.keyMessage = { ...state.keyMessage, [kind]: null };
+  accountOf(kind).reset();
   renderSettings();
 }
 
-async function checkKey() {
-  const creds = vault.credentials();
+async function checkKey(kind) {
+  const creds = vault.credentials(kind);
   if (!creds) return;
-  state.keyMessage = { kind: "warn", text: "Проверяю…" };
+  state.keyMessage = { ...state.keyMessage, [kind]: { kind: "warn", text: "Проверяю…" } };
   renderSettings();
   try {
-    state.keyInfo = await bybit.inspectKey(creds);
-    state.keyMessage = null;
+    state.keyInfo[kind] = kind === "demo" ? (await loadAccount(creds), { demo: true }) : await bybit.inspectKey(creds);
+    state.keyMessage = { ...state.keyMessage, [kind]: null };
   } catch (error) {
-    state.keyInfo = null;
-    state.keyMessage = { kind: "bad", text: error.message || "Не удалось проверить ключ" };
+    state.keyInfo[kind] = null;
+    state.keyMessage = { ...state.keyMessage, [kind]: { kind: "bad", text: error.message || "Не удалось проверить ключ" } };
   }
   renderSettings();
 }
@@ -539,21 +540,21 @@ async function checkKey() {
 // MARK: Диалоги ключа
 
 function clearKeyDialog() {
-  for (const id of ["key-api", "key-secret", "key-pass", "key-pass2"]) $(id).value = "";
+  for (const id of ["key-api", "key-secret"]) $(id).value = "";
   $("key-msg").textContent = "";
   $("key-msg").className = "msg";
   $("key-save").disabled = false;
 }
 
-function openKeyDialog() {
+function openKeyDialog(kind = "real") {
+  state.keyKind = kind === "demo" ? "demo" : "real";
   clearKeyDialog();
-  syncKeyMode();
+  const demo = state.keyKind === "demo";
+  $("dlg-key-title").textContent = demo ? "Ключ демо-счёта Bybit" : "Ключ Bybit";
+  $("key-hint").textContent = demo
+    ? "На Bybit переключитесь в режим «Demo Trading» и создайте там API-ключ (чтение и торговля). Ключ реального счёта сюда не подходит."
+    : "Создайте на Bybit отдельный ключ для телефона: чтение и торговля, без права вывода средств.";
   $("dlg-key").showModal();
-}
-
-function syncKeyMode() {
-  const mode = document.querySelector("input[name=key-mode]:checked").value;
-  $("key-pass-fields").hidden = mode !== "remember";
 }
 
 function keyMessage(text, kind = "") {
@@ -564,71 +565,41 @@ function keyMessage(text, kind = "") {
 
 async function submitKey(event) {
   event.preventDefault();
+  const kind = state.keyKind;
+  const demo = kind === "demo";
   const key = $("key-api").value.trim();
   const secret = $("key-secret").value.trim();
-  const mode = document.querySelector("input[name=key-mode]:checked").value;
-  const pass = $("key-pass").value;
   if (!key || !secret) return keyMessage("Введите API key и API secret");
-  if (!window.isSecureContext || !window.crypto || !crypto.subtle) {
-    return keyMessage("Шифрование недоступно: откройте приложение по https");
-  }
-  if (mode === "remember") {
-    if (pass.length < vault.MIN_PASSWORD) return keyMessage(`Пароль не короче ${vault.MIN_PASSWORD} символов`);
-    if (pass !== $("key-pass2").value) return keyMessage("Пароли не совпадают");
-  }
 
   $("key-save").disabled = true;
   keyMessage("Проверяю ключ на Bybit…", "warn");
   let info;
   try {
-    info = await bybit.inspectKey({ key, secret });
+    if (demo) {
+      await loadAccount({ key, secret, demo: true });
+      info = { demo: true };
+    } else {
+      info = await bybit.inspectKey({ key, secret });
+    }
   } catch (error) {
     $("key-save").disabled = false;
     return keyMessage(error.message || "Не удалось проверить ключ");
   }
-  if (info.canWithdraw) {
+  if (!demo && info.canWithdraw) {
     $("key-save").disabled = false;
     return keyMessage("У ключа есть право вывода средств. Такой ключ не сохраняется: создайте ключ без этого права.");
   }
-  try {
-    if (mode === "remember") await vault.save(pass, { key, secret });
-    else vault.holdInMemory({ key, secret });
-  } catch (error) {
+  if (!vault.save(kind, { key, secret })) {
     $("key-save").disabled = false;
-    return keyMessage(error.message || "Не удалось сохранить ключ");
+    return keyMessage("Браузер не разрешил сохранить ключ");
   }
-  state.keyInfo = info;
-  state.keyMessage = null;
+  if (!demo) vault.dropLegacy();
+  state.keyInfo[kind] = info;
+  state.keyMessage = { ...state.keyMessage, [kind]: null };
   $("dlg-key").close();
-  state.account.reset();
+  accountOf(kind).reset();
   renderSettings();
   return undefined;
-}
-
-function openUnlock() {
-  $("unlock-pass").value = "";
-  $("unlock-msg").textContent = "";
-  $("dlg-unlock").showModal();
-  $("unlock-pass").focus();
-}
-
-async function submitUnlock(event) {
-  event.preventDefault();
-  const pass = $("unlock-pass").value;
-  if (!pass) return;
-  $("unlock-ok").disabled = true;
-  $("unlock-msg").textContent = "";
-  try {
-    await vault.unlock(pass);
-    $("dlg-unlock").close();
-    state.keyMessage = null;
-    state.account.reset();
-    renderSettings();
-  } catch (error) {
-    $("unlock-msg").textContent = error.message;
-  } finally {
-    $("unlock-ok").disabled = false;
-  }
 }
 
 // MARK: Запуск
@@ -667,15 +638,9 @@ function wire() {
   for (const button of document.querySelectorAll("#trade-tabs button")) {
     button.addEventListener("click", () => { state.sub = button.dataset.sub; applyTradeSub(); });
   }
-  for (const radio of document.querySelectorAll("input[name=key-mode]")) {
-    radio.addEventListener("change", syncKeyMode);
-  }
   $("key-form").addEventListener("submit", submitKey);
   $("key-cancel").addEventListener("click", () => $("dlg-key").close());
   $("dlg-key").addEventListener("close", clearKeyDialog);
-  $("unlock-form").addEventListener("submit", submitUnlock);
-  $("unlock-cancel").addEventListener("click", () => $("dlg-unlock").close());
-  $("dlg-unlock").addEventListener("close", () => { $("unlock-pass").value = ""; });
 }
 
 function registerWorker() {
@@ -691,20 +656,29 @@ async function start() {
   theme.apply();
   window.addEventListener("tm-theme", () => { if (state.view === "settings") renderSettings(); });
   state.account = createAccount({
+    kind: "real",
     root: $("account-body"),
     getById: (id) => state.byId.get(id),
-    getCreds: () => vault.credentials(),
+    getCreds: () => vault.credentials("real"),
     requestKey,
-    onOpen: openPosition,
+    onOpen: (p) => openPosition(p, "real"),
+  });
+  state.demo = createAccount({
+    kind: "demo",
+    root: $("demo-body"),
+    getById: (id) => state.byId.get(id),
+    getCreds: () => vault.credentials("demo"),
+    requestKey,
+    onOpen: (p) => openPosition(p, "demo"),
   });
   state.trade = createTrade({
     root: $("trade-body"),
     getList: () => state.instruments,
     getById: (id) => state.byId.get(id),
     getCurrentId: () => state.current,
-    getCreds: () => vault.credentials(),
+    getCreds: (kind) => vault.credentials(kind === "demo" ? "demo" : "real"),
     requestKey,
-    onPlaced: () => { state.sub = "account"; showView("trade"); },
+    onPlaced: (kind) => { state.sub = kind === "demo" ? "demo" : "account"; showView("trade"); },
   });
   state.ind = new Indicators({
     chart: () => state.chart,

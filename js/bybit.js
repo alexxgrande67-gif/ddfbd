@@ -17,6 +17,9 @@ export const setHost = (name) => {
   if (Object.hasOwn(HOSTS, name)) store.set("host", name);
 };
 
+/** Демо-счёт Bybit: те же методы, но отдельный адрес. Рыночные данные берутся с обычного адреса. */
+export const DEMO_HOST = "api-demo.bybit.com";
+
 export class ApiError extends Error {
   constructor(message, { code = null, status = null, rateLimited = false } = {}) {
     super(message);
@@ -27,9 +30,9 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, params, { headers = {}, timeoutMs = 15_000, method = "GET", body: sendBody = undefined } = {}) {
+async function request(path, params, { headers = {}, timeoutMs = 15_000, method = "GET", body: sendBody = undefined, demo = false } = {}) {
   const query = new URLSearchParams(params).toString();
-  const url = `https://${host()}${path}${query ? `?${query}` : ""}`;
+  const url = `https://${demo ? DEMO_HOST : host()}${path}${query ? `?${query}` : ""}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let response;
@@ -79,6 +82,7 @@ export async function signedGet(path, params, creds) {
   const recvWindow = "10000";
   const signature = await sign(creds.secret, timestamp + creds.key + recvWindow + query);
   return request(path, params, {
+    demo: creds.demo === true,
     headers: {
       "X-BAPI-API-KEY": creds.key,
       "X-BAPI-TIMESTAMP": timestamp,
@@ -100,6 +104,7 @@ export async function signedPost(path, payload, creds) {
   return request(path, {}, {
     method: "POST",
     body,
+    demo: creds.demo === true,
     timeoutMs: 20_000,
     headers: {
       "Content-Type": "application/json",

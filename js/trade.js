@@ -27,6 +27,7 @@ export function createTrade({ root, getList, getById, getCurrentId, getCreds, re
     mode: saved.mode === "isolated" ? "isolated" : "cross",
     leverage: Number.isFinite(saved.leverage) ? saved.leverage : DEFAULT_LEVERAGE,
     risk: typeof saved.risk === "string" && saved.risk ? saved.risk : DEFAULT_RISK,
+    account: saved.account === "demo" ? "demo" : "real",
     limit: "",
     sl: "",
     tp: "",
@@ -40,7 +41,7 @@ export function createTrade({ root, getList, getById, getCurrentId, getCreds, re
 
   const persist = () => store.set("ticket", {
     id: state.id, side: state.side, type: state.type, mode: state.mode,
-    leverage: state.leverage, risk: state.risk,
+    leverage: state.leverage, risk: state.risk, account: state.account,
   });
 
   const inst = () => (state.id ? getById(state.id) : null);
@@ -210,6 +211,10 @@ export function createTrade({ root, getList, getById, getCurrentId, getCreds, re
     el.price = h("b", { text: "…" });
     el.priceBox = h("div", { class: "live-price" }, h("span", { text: "Последняя цена" }), el.price);
 
+    el.acctSeg = segment([
+      { v: "real", label: "Реальный счёт" }, { v: "demo", label: "Демо-счёт" },
+    ], state.account, (value) => { state.account = value; persist(); });
+
     el.sideSeg = segment([
       { v: "long", label: "Лонг", cls: "long" }, { v: "short", label: "Шорт", cls: "short" },
     ], state.side, (value) => {
@@ -273,6 +278,7 @@ export function createTrade({ root, getList, getById, getCurrentId, getCreds, re
     fill(root,
       h("div", { class: "field" }, h("label", { text: "Монета (бессрочные контракты)" }), el.coin),
       el.priceBox,
+      field("Счёт", el.acctSeg),
       field("Направление", el.sideSeg),
       field("Тип ордера", el.typeSeg),
       el.limitField,
@@ -339,8 +345,10 @@ export function createTrade({ root, getList, getById, getCurrentId, getCreds, re
 
   function openConfirm() {
     if (!result || !result.ready) return;
-    if (!getCreds()) {
-      requestKey();
+    const account = state.account;
+    const demo = account === "demo";
+    if (!getCreds(account)) {
+      requestKey(account);
       return;
     }
     const r = rules();
@@ -372,12 +380,12 @@ export function createTrade({ root, getList, getById, getCurrentId, getCreds, re
       ["Тейк-профит", tpOn ? `${order.tp} (+${money(result.profit)} $)` : "не задан"],
     ];
     confirmRun({
-      title: long ? "Купить (открыть лонг)?" : "Продать (открыть шорт)?",
-      rows,
-      note: "Ордер будет отправлен на ваш реальный счёт Bybit.",
+      title: `${demo ? "ДЕМО · " : ""}${long ? "Купить (открыть лонг)?" : "Продать (открыть шорт)?"}`,
+      rows: demo ? [["Счёт", "Демо-счёт Bybit"], ...rows] : rows,
+      note: demo ? "Ордер будет отправлен на демо-счёт Bybit (учебные деньги)." : "Ордер будет отправлен на ваш реальный счёт Bybit.",
       okText: long ? "Купить" : "Продать",
-      run: async () => { await placeOrder(getCreds(), order); },
-    }).then((sent) => { if (sent && onPlaced) onPlaced(); });
+      run: async () => { await placeOrder(getCreds(account), order); },
+    }).then((sent) => { if (sent && onPlaced) onPlaced(account); });
   }
 
   // MARK: Жизненный цикл

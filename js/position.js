@@ -30,6 +30,7 @@ export class PositionPrimitive {
     this.series = null;
     this.request = null;
     this.view = { zOrder: () => "bottom", renderer: () => ({ draw: (target) => this.paint(target) }) };
+    this.badge = { zOrder: () => "top", renderer: () => ({ draw: (target) => this.paintBadge(target) }) };
   }
 
   attached({ chart, series, requestUpdate }) {
@@ -44,13 +45,33 @@ export class PositionPrimitive {
     this.request = null;
   }
 
-  paneViews() { return [this.view]; }
+  paneViews() { return [this.view, this.badge]; }
 
   updateAllViews() {}
 
   set(model) {
     this.model = model;
     if (this.request) this.request();
+  }
+
+  /** Для позиций демо-счёта сверху графика пишется «ДЕМО ТОРГОВЛЯ». */
+  paintBadge(target) {
+    const p = this.model;
+    if (!p || !p.demo) return;
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      const text = "ДЕМО ТОРГОВЛЯ";
+      ctx.save();
+      ctx.font = "700 11px -apple-system, sans-serif";
+      ctx.textBaseline = "middle";
+      ctx.textAlign = "center";
+      const w = ctx.measureText(text).width + 16;
+      const x = (mediaSize.width - w) / 2;
+      ctx.fillStyle = "rgba(240,185,11,0.92)";
+      ctx.fillRect(x, 4, w, 18);
+      ctx.fillStyle = "#1a1405";
+      ctx.fillText(text, mediaSize.width / 2, 13.5);
+      ctx.restore();
+    });
   }
 
   paint(target) {
@@ -132,4 +153,13 @@ function label(ctx, text, x, y, color, where) {
   ctx.strokeRect(x + 0.5, top + 0.5, w - 1, h - 1);
   ctx.fillStyle = "#EBEBF0";
   ctx.fillText(text, x + 5, top + h / 2 + 0.5);
+}
+
+/** Данные позиции для рисования (график и мини-график). `demo` — позиция демо-счёта. */
+export function positionModel(p, demo = false) {
+  const ms = Number.isFinite(p.opened) && p.opened > 0 ? p.opened : p.created;
+  return {
+    side: p.side, entry: p.entry, sl: p.sl, tp: p.tp, size: p.size, sizeText: p.sizeText,
+    created: Number.isFinite(ms) ? Math.floor(ms / 1000) : 0, pnl: p.pnl, demo,
+  };
 }

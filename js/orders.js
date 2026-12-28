@@ -39,16 +39,18 @@ const notModified = (error) =>
 
 // MARK: Чтение
 
-let accountType = "UNIFIED";
+const accountTypes = { real: "UNIFIED", demo: "UNIFIED" };
+const kindOf = (creds) => (creds && creds.demo ? "demo" : "real");
 
 async function loadWallet(creds) {
   let res;
+  const kind = kindOf(creds);
   try {
-    res = await signedGet("/v5/account/wallet-balance", { accountType }, creds);
+    res = await signedGet("/v5/account/wallet-balance", { accountType: accountTypes[kind] }, creds);
   } catch (error) {
-    if (accountType === "UNIFIED" && error.code !== null && !error.rateLimited && error.code !== 10003 && error.code !== 10004 && error.code !== 10005) {
-      accountType = "CONTRACT";
-      res = await signedGet("/v5/account/wallet-balance", { accountType }, creds);
+    if (accountTypes[kind] === "UNIFIED" && error.code !== null && !error.rateLimited && error.code !== 10003 && error.code !== 10004 && error.code !== 10005) {
+      accountTypes[kind] = "CONTRACT";
+      res = await signedGet("/v5/account/wallet-balance", { accountType: accountTypes[kind] }, creds);
     } else {
       throw error;
     }
@@ -95,10 +97,12 @@ const openedCache = new Map();
 const RETRY_AFTER_ERROR_MS = 60 * 1000;
 
 async function withOpened(creds, list) {
-  const keys = new Set(list.map((p) => `${p.symbol}|${p.positionIdx}|${p.side}`));
-  for (const key of [...openedCache.keys()]) if (!keys.has(key)) openedCache.delete(key);
+  const kind = kindOf(creds);
+  const keyOf = (p) => `${kind}|${p.symbol}|${p.positionIdx}|${p.side}`;
+  const keys = new Set(list.map(keyOf));
+  for (const key of [...openedCache.keys()]) if (key.startsWith(`${kind}|`) && !keys.has(key)) openedCache.delete(key);
   await Promise.all(list.map(async (p) => {
-    const key = `${p.symbol}|${p.positionIdx}|${p.side}`;
+    const key = keyOf(p);
     const c = openedCache.get(key);
     if (c && c.size === p.size && (c.ok || Date.now() - c.at < RETRY_AFTER_ERROR_MS)) {
       p.opened = c.ms;

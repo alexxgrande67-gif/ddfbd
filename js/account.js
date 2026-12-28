@@ -4,6 +4,8 @@
 import { h, fill, decimalsOf } from "./dom.js";
 import { loadAccount, closePosition, closeLimit, cancelOrder, setStops, errorText, isUncertain } from "./orders.js";
 import { planHalf } from "./half.js";
+import { positionModel } from "./position.js";
+import { createMiniCharts } from "./minichart.js";
 
 const REFRESH_MS = 5000;
 const $ = (id) => document.getElementById(id);
@@ -81,7 +83,9 @@ export function confirmRun({ title, rows, note = "", okText, danger = false, run
   });
 }
 
-export function createAccount({ root, getById, getCreds, requestKey, onChange, onOpen }) {
+export function createAccount({ kind = "real", root, getById, getCreds, requestKey, onChange, onOpen }) {
+  const demo = kind === "demo";
+  const minis = createMiniCharts();
   const st = { data: null, error: null, notice: "", noticeTimer: null, loading: false, timer: null, shown: false, token: 0 };
 
   const decimals = (symbol) => {
@@ -93,13 +97,17 @@ export function createAccount({ root, getById, getCreds, requestKey, onChange, o
     : "—");
   const kv = (name, value, cls = "") => h("div", { class: "kv" }, h("span", { text: name }), h("span", { class: cls, text: value }));
 
+  let pendingMinis = [];
+
   function render() {
     const creds = getCreds();
     if (!creds) {
       fill(root, h("div", { class: "block" },
-        h("h4", { text: "Ключ Bybit" }),
-        h("p", { class: "hint", text: "Чтобы видеть счёт и торговать, добавьте ключ в Настройках (или введите пароль, если он уже сохранён). Нужны права «Контракты → Ордера и позиции» без права вывода." }),
-        h("button", { class: "btn primary", type: "button", text: "Подключить ключ", onclick: () => requestKey() })));
+        h("h4", { text: demo ? "Ключ демо-счёта Bybit" : "Ключ Bybit" }),
+        h("p", { class: "hint", text: demo
+          ? "Создайте на Bybit ключ в режиме «Demo Trading» и добавьте его здесь. Это учебный счёт: настоящие деньги не используются."
+          : "Чтобы видеть счёт и торговать, добавьте ключ. Нужны права «Контракты → Ордера и позиции» без права вывода." }),
+        h("button", { class: "btn primary", type: "button", text: "Подключить ключ", onclick: () => requestKey(kind) })));
       return;
     }
     const d = st.data;
@@ -117,17 +125,27 @@ export function createAccount({ root, getById, getCreds, requestKey, onChange, o
         kv("Доступно", money(w.available)),
         kv("В позициях (маржа)", money(w.margin)),
         kv("Нереализованный PnL", money(w.pnl, true), w.pnl > 0 ? "up" : w.pnl < 0 ? "down" : "")));
-      parts.push(h("h4", { class: "acc-title", text: `Позиции (${d.positions.length})` }));
+      parts.push(h("h4", { class: "acc-title", text: `Позиции (${d.positions.length})${demo ? " · ДЕМО" : ""}` }));
       if (!d.positions.length) parts.push(h("p", { class: "hint", text: "Открытых позиций нет." }));
-      for (const p of d.positions) parts.push(positionCard(p));
+      const keep = new Set();
+      for (const p of d.positions) {
+        const key = `${p.symbol}|${p.positionIdx}|${p.side}`;
+        const inst = getById(`${p.symbol}.P`);
+        if (inst) keep.add(key);
+        parts.push(positionCard(p, inst ? minis.box(key, inst) : null));
+      }
+      minis.prune(keep);
+      pendingMinis = d.positions.filter((p) => keep.has(`${p.symbol}|${p.positionIdx}|${p.side}`));
       parts.push(h("h4", { class: "acc-title", text: `Активные ордера (${d.orders.length})` }));
       if (!d.orders.length) parts.push(h("p", { class: "hint", text: "Активных ордеров нет." }));
       for (const o of d.orders) parts.push(orderCard(o));
     }
     fill(root, parts);
+    for (const p of pendingMinis) minis.update(`${p.symbol}|${p.positionIdx}|${p.side}`, positionModel(p, demo));
+    pendingMinis = [];
   }
 
-  function positionCard(p) {
+  function positionCard(p, miniBox) {
     const roe = finite(p.value) && finite(p.leverage) && p.leverage > 0 && p.value > 0 ? (p.pnl / (p.value / p.leverage)) * 100 : Number.NaN;
     const long = p.side === "long";
     return h("div", {
@@ -147,6 +165,7 @@ export function createAccount({ root, getById, getCreds, requestKey, onChange, o
       kv("Ликвидация", price(p.symbol, p.liq)),
       kv("Стоп-лосс", price(p.symbol, p.sl)),
       kv("Тейк-профит", price(p.symbol, p.tp)),
+      miniBox ? h("div", { class: "mini-wrap" }, miniBox) : null,
       h("div", { class: "pos-actions" },
         h("button", { class: "btn", type: "button", text: "SL/TP", onclick: () => editStops(p) }),
         h("button", { class: "btn", type: "button", text: "1:1 50%", onclick: () => halfIt(p) }),
@@ -170,7 +189,7 @@ export function createAccount({ root, getById, getCreds, requestKey, onChange, o
   }
 
   async function act(config) {
-    const ok = await confirmRun(config);
+    const ok = await confirmRun(demo ? { ...config, title: `ДЕМО · ${config.title}` } : config);
     if (ok) {
       await refresh();
       if (onChange) onChange();
@@ -245,7 +264,7 @@ export function createAccount({ root, getById, getCreds, requestKey, onChange, o
     const dialog = $("dlg-sltp");
     const sl = $("sltp-sl");
     const tp = $("sltp-tp");
-    $("dlg-sltp-title").textContent = `${p.symbol}.P: SL / TP`;
+    $("dlg-sltp-title").textContent = `${demo ? "ДЕМО · " : ""}${p.symbol}.P: SL / TP`;
     $("sltp-hint").textContent = `Вход ${price(p.symbol, p.entry)}, сейчас ${price(p.symbol, p.mark)}. Пустое поле убирает уровень.`;
     const initial = (v) => (finite(v) && v > 0 ? String(v) : "");
     sl.value = initial(p.sl);
@@ -314,6 +333,7 @@ export function createAccount({ root, getById, getCreds, requestKey, onChange, o
     },
     /** Ключ добавлен, удалён или заблокирован. */
     reset() {
+      minis.destroy();
       st.token += 1;
       st.data = null;
       st.error = null;
