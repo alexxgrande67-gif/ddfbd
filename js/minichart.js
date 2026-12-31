@@ -65,7 +65,9 @@ export function createMiniCharts() {
       upColor: c.up, downColor: c.down, wickUpColor: c.up, wickDownColor: c.down, borderVisible: false,
       priceFormat: { type: "price", precision: decimalsOf(inst.tick), minMove: Number(inst.tick) || 0.01 },
     });
-    const item = { key, inst, box, chart, series, bars: [], model: null, prim: null, loading: false, loaded: false, lastTail: 0, gone: false };
+    const item = { key, inst, box, chart, series, bars: [], model: null, prim: null, loading: false, loaded: false, needRange: false, lastTail: 0, gone: false };
+    item.ro = new ResizeObserver(() => applyRange(item));
+    item.ro.observe(box);
     item.prim = new PositionPrimitive((sec) => indexOf(item, sec), () => item.bars.length - 1);
     series.attachPrimitive(item.prim);
     series.applyOptions({
@@ -81,6 +83,21 @@ export function createMiniCharts() {
     return item;
   }
 
+  /** Показывает последние свечи и позицию. Делается, когда график уже имеет ширину: иначе свечи сожмутся. */
+  function applyRange(item) {
+    if (!item.needRange || !item.bars.length || item.box.clientWidth < 50) return;
+    item.needRange = false;
+    const last = item.bars.length - 1;
+    const entry = item.model ? indexOf(item, item.model.created) : null;
+    const wanted = entry === null ? last - SHOW_MAX : Math.min(entry - 6, last - SHOW_MIN);
+    const from = Math.max(wanted, last - SHOW_MAX, 0);
+    const right = POSITION_BARS_RIGHT + 3;
+    // масштаб задаётся шириной свечи и отступом справа: не зависит от того, успел ли график измерить свою ширину
+    const spacing = Math.max((item.box.clientWidth - 50) / (last - from + 1 + right), 0.6);
+    item.chart.applyOptions({ timeScale: { barSpacing: spacing, rightOffset: right } });
+    item.chart.timeScale().scrollToRealTime();
+  }
+
   async function loadFirst(item) {
     item.loading = true;
     try {
@@ -90,11 +107,8 @@ export function createMiniCharts() {
       if (item.gone || !bars.length) return;
       item.bars = bars;
       item.series.setData(bars);
-      const last = bars.length - 1;
-      const entry = item.model ? indexOf(item, item.model.created) : null;
-      const wanted = entry === null ? last - SHOW_MAX : Math.min(entry - 6, last - SHOW_MIN);
-      const from = Math.max(wanted, last - SHOW_MAX, 0);
-      item.chart.timeScale().setVisibleLogicalRange({ from, to: last + POSITION_BARS_RIGHT + 3 });
+      item.needRange = true;
+      applyRange(item);
       item.loaded = true;
       item.lastTail = Date.now();
     } catch {
@@ -147,6 +161,7 @@ export function createMiniCharts() {
       for (const [key, item] of [...items]) {
         if (keep.has(key)) continue;
         item.gone = true;
+        item.ro.disconnect();
         item.chart.remove();
         item.box.remove();
         items.delete(key);

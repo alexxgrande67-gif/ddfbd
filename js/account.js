@@ -146,7 +146,6 @@ export function createAccount({ kind = "real", root, getById, getCreds, requestK
   }
 
   function positionCard(p, miniBox) {
-    const roe = finite(p.value) && finite(p.leverage) && p.leverage > 0 && p.value > 0 ? (p.pnl / (p.value / p.leverage)) * 100 : Number.NaN;
     const long = p.side === "long";
     return h("div", {
       class: "pos clickable",
@@ -158,13 +157,6 @@ export function createAccount({ kind = "real", root, getById, getCreds, requestK
         h("span", { class: "hint", text: `${finite(p.leverage) ? `${p.leverage}x` : ""} ${p.isolated ? "изолир." : "кросс"}` }),
         h("span", { class: "open-hint", text: "График ›" })),
       kv("Открыта", when(finite(p.opened) && p.opened > 0 ? p.opened : p.created)),
-      kv("Размер", p.sizeText),
-      kv("Цена входа", price(p.symbol, p.entry)),
-      kv("Текущая цена", price(p.symbol, p.mark)),
-      kv("PnL", `${money(p.pnl, true)}${finite(roe) ? ` (${roe >= 0 ? "+" : "−"}${Math.abs(roe).toFixed(1)}%)` : ""}`, p.pnl > 0 ? "up" : p.pnl < 0 ? "down" : ""),
-      kv("Ликвидация", price(p.symbol, p.liq)),
-      kv("Стоп-лосс", price(p.symbol, p.sl)),
-      kv("Тейк-профит", price(p.symbol, p.tp)),
       miniBox ? h("div", { class: "mini-wrap" }, miniBox) : null,
       h("div", { class: "pos-actions" },
         h("button", { class: "btn", type: "button", text: "SL/TP", onclick: () => editStops(p) }),
