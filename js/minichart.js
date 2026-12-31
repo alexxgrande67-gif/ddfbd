@@ -50,7 +50,7 @@ export function createMiniCharts() {
     const c = palette();
     const chart = window.LightweightCharts.createChart(box, {
       autoSize: true,
-      layout: { background: { type: "solid", color: c.bg }, textColor: c.text, fontFamily: "-apple-system, BlinkMacSystemFont, sans-serif", fontSize: 9 },
+      layout: { background: { type: "solid", color: c.bg }, textColor: c.text, fontFamily: "-apple-system, BlinkMacSystemFont, sans-serif", fontSize: 8 },
       grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } },
       crosshair: { mode: 0, vertLine: { visible: false, labelVisible: false }, horzLine: { visible: false, labelVisible: false } },
       handleScroll: false,
@@ -68,7 +68,7 @@ export function createMiniCharts() {
     const item = { key, inst, box, chart, series, bars: [], model: null, prim: null, loading: false, loaded: false, needRange: false, lastTail: 0, gone: false };
     item.ro = new ResizeObserver(() => applyRange(item));
     item.ro.observe(box);
-    item.prim = new PositionPrimitive((sec) => indexOf(item, sec), () => item.bars.length - 1);
+    item.prim = new PositionPrimitive((sec) => indexOf(item, sec), () => item.bars.length - 1, true);
     series.attachPrimitive(item.prim);
     series.applyOptions({
       autoscaleInfoProvider: (original) => {

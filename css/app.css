@@ -297,6 +297,6 @@ body.fs.fs-head .bs { z-index: 40; }
 /* Вкладки счёта: крупный «$», реальный золотой, демо обычного цвета */
 #trade-tabs .dollar { font-size: 22px; font-weight: 800; line-height: 1; }
 #trade-tabs .dollar.gold { color: #D4A017; }
-.mini-wrap { margin-top: 8px; }
-.mini { height: 150px; border-radius: 8px; overflow: hidden; touch-action: pan-y; }
+.mini-wrap { margin: 8px -12px 0; }
+.mini { height: 150px; border-radius: 0; overflow: hidden; touch-action: pan-y; }
 .mini canvas { touch-action: pan-y !important; }

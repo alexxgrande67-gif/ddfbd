@@ -22,7 +22,8 @@ export function positionMoney(p) {
 
 export class PositionPrimitive {
   /** indexOf(timeSec) → индекс свечи или null; пересчитывается при каждой отрисовке. */
-  constructor(indexOf, lastIndex) {
+  constructor(indexOf, lastIndex, compact = false) {
+    this.compact = compact;
     this.indexOf = indexOf;
     this.lastIndex = lastIndex;
     this.model = null;
@@ -61,15 +62,16 @@ export class PositionPrimitive {
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       const text = "ДЕМО ТОРГОВЛЯ";
       ctx.save();
-      ctx.font = "700 11px -apple-system, sans-serif";
+      const c = this.compact;
+      ctx.font = `700 ${c ? 8 : 11}px -apple-system, sans-serif`;
       ctx.textBaseline = "middle";
       ctx.textAlign = "center";
-      const w = ctx.measureText(text).width + 16;
+      const w = ctx.measureText(text).width + (c ? 10 : 16);
       const x = (mediaSize.width - w) / 2;
       ctx.fillStyle = "rgba(240,185,11,0.92)";
-      ctx.fillRect(x, 4, w, 18);
+      ctx.fillRect(x, 4, w, c ? 12 : 18);
       ctx.fillStyle = "#1a1405";
-      ctx.fillText(text, mediaSize.width / 2, 13.5);
+      ctx.fillText(text, mediaSize.width / 2, c ? 10.5 : 13.5);
       ctx.restore();
     });
   }
@@ -108,7 +110,7 @@ export class PositionPrimitive {
           ctx.lineTo(right, y);
           ctx.stroke();
           ctx.setLineDash([]);
-          label(ctx, text, left + 6, y, stroke, y < yEntry ? "below" : "above");
+          label(ctx, text, left + 6, y, stroke, y < yEntry ? "below" : "above", this.compact);
         };
         area(p.tp, GREEN, GREEN_LINE, `TP ${money.tp === null ? "" : usd(money.tp)}`);
         area(p.sl, RED, RED_LINE, `SL ${money.sl === null ? "" : usd(money.sl)}`);
@@ -128,7 +130,7 @@ export class PositionPrimitive {
           ctx.stroke();
         }
         const pnl = Number.isFinite(p.pnl) ? `  ${usd(p.pnl)}` : "";
-        label(ctx, `${p.side === "long" ? "Лонг" : "Шорт"} ${p.sizeText}${pnl}`, left + 6, yEntry, ENTRY_LINE, "centre");
+        label(ctx, `${p.side === "long" ? "Лонг" : "Шорт"} ${p.sizeText}${pnl}`, left + 6, yEntry, ENTRY_LINE, "centre", this.compact);
       } finally {
         ctx.restore();
       }
@@ -137,12 +139,12 @@ export class PositionPrimitive {
 }
 
 /** Подпись в плашке; "below" — под линией (внутри области), "above" — над линией. */
-function label(ctx, text, x, y, color, where) {
-  ctx.font = "600 11px -apple-system, sans-serif";
+function label(ctx, text, x, y, color, where, compact = false) {
+  ctx.font = `600 ${compact ? 8 : 11}px -apple-system, sans-serif`;
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
-  const w = ctx.measureText(text).width + 10;
-  const h = 18;
+  const w = ctx.measureText(text).width + (compact ? 6 : 10);
+  const h = compact ? 12 : 18;
   let top = y - h / 2;
   if (where === "above") top = y - h - 2;
   if (where === "below") top = y + 2;
@@ -152,7 +154,7 @@ function label(ctx, text, x, y, color, where) {
   ctx.lineWidth = 1;
   ctx.strokeRect(x + 0.5, top + 0.5, w - 1, h - 1);
   ctx.fillStyle = "#EBEBF0";
-  ctx.fillText(text, x + 5, top + h / 2 + 0.5);
+  ctx.fillText(text, x + (compact ? 3 : 5), top + h / 2 + 0.5);
 }
 
 /** Данные позиции для рисования (график и мини-график). `demo` — позиция демо-счёта. */

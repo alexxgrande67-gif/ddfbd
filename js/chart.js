@@ -197,6 +197,7 @@ export class ChartView {
 
   /** Позиция для рисования: { side, entry, sl, tp, size, sizeText, created(сек), pnl } или null. */
   setPosition(model, { focus = false } = {}) {
+    const first = !this.position;
     this.position = model;
     if (model && focus) this.focusPosition(model);
     if (model && !this.positionPrim) {
@@ -208,7 +209,7 @@ export class ChartView {
       this.candles.detachPrimitive(this.positionPrim);
       this.positionPrim = null;
     }
-    if (model) this.chart.priceScale("right").applyOptions({ autoScale: true });
+    if (model && (first || focus)) this.chart.priceScale("right").applyOptions({ autoScale: true });
   }
 
   /** Подгружает историю до свечи входа (не больше 20 страниц) и показывает позицию целиком. */
